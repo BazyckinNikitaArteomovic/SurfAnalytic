@@ -1,0 +1,491 @@
+openapi: 3.0.3
+info:
+  title: Karting Center Booking API
+  description: |
+    API для мобильного приложения клиента картинг-центра. 
+    Позволяет просматривать расписание, бронировать слоты с выбором экипировки, 
+    управлять бронированиями и оставлять обратную связь.
+  version: 1.0.0
+  contact:
+    name: API Support
+
+servers:
+  - url: https://api.karting-center.ru/v1
+    description: Production server
+  - url: https://staging-api.karting-center.ru/v1
+    description: Staging server
+
+tags:
+  - name: Auth
+    description: Регистрация и вход в систему
+  - name: Customers
+    description: Профиль клиента
+  - name: Slots
+    description: Расписание и слоты заездов
+  - name: Equipment
+    description: Каталог экипировки для проката
+  - name: Bookings
+    description: Управление бронированиями
+  - name: Ratings
+    description: Оценка работы маршала
+  - name: Devices
+    description: Регистрация устройств для Push-уведомлений
+
+security:
+  - BearerAuth: []
+
+paths:
+  # ================= AUTH =================
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация нового клиента
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Успешная регистрация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Ошибка валидации данных
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход в систему
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Успешный вход
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Неверные учетные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ================= CUSTOMERS =================
+  /customers/me:
+    get:
+      tags: [Customers]
+      summary: Получить профиль текущего клиента
+      responses:
+        '200':
+          description: Профиль клиента
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+    patch:
+      tags: [Customers]
+      summary: Обновить профиль клиента
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                phone: { type: string }
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: Профиль обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+
+  # ================= SLOTS =================
+  /slots:
+    get:
+      tags: [Slots]
+      summary: Получить список доступных слотов (FR-001)
+      description: Возвращает слоты за ближайшие 7 дней или за указанный период.
+      parameters:
+        - name: date_from
+          in: query
+          schema: { type: string, format: date }
+          description: Начало периода (по умолчанию сегодня)
+        - name: date_to
+          in: query
+          schema: { type: string, format: date }
+          description: Конец периода (по умолчанию +7 дней)
+        - name: track_type
+          in: query
+          schema: { type: string }
+          description: Фильтр по типу трассы
+      responses:
+        '200':
+          description: Список слотов
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SessionSlot'
+
+  /slots/{slotId}:
+    get:
+      tags: [Slots]
+      summary: Получить детали конкретного слота
+      parameters:
+        - name: slotId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Детали слота
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionSlot'
+        '404':
+          description: Слот не найден
+
+  # ================= EQUIPMENT =================
+  /equipment:
+    get:
+      tags: [Equipment]
+      summary: Получить список доступной экипировки (FR-008)
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string }
+          description: Фильтр по категории (например, 'helmet', 'suit')
+        - name: available
+          in: query
+          schema: { type: boolean }
+          description: Только доступные товары
+      responses:
+        '200':
+          description: Список экипировки
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EquipmentItem'
+
+  # ================= BOOKINGS =================
+  /bookings:
+    post:
+      tags: [Bookings]
+      summary: Создать бронирование (UC-002, FR-002, FR-003)
+      description: |
+        Атомарное создание брони. 
+        - 201: Бронь успешно создана.
+        - 409: Конфликт (место уже занято или дубль брони).
+        - 410: Слот больше недоступен (отменен, закрыт или истек).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Бронирование успешно создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '409':
+          description: Конфликт бронирования (место занято)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Слот больше недоступен (Gone)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      tags: [Bookings]
+      summary: Получить список моих бронирований
+      parameters:
+        - name: status
+          in: query
+          schema: 
+            type: string
+            enum: [active, cancelled, completed]
+      responses:
+        '200':
+          description: Список бронирований
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Booking'
+
+  /bookings/{bookingId}:
+    get:
+      tags: [Bookings]
+      summary: Получить детали бронирования (FR-007)
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Детали бронирования
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '404':
+          description: Бронирование не найдено
+
+  /bookings/{bookingId}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Отменить бронирование клиентом (UC-003, FR-004)
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Бронирование успешно отменено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          description: Отмена невозможна (например, прошло время порога отмены)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Бронирование не найдено
+
+  # ================= RATINGS =================
+  /bookings/{bookingId}/rating:
+    post:
+      tags: [Ratings]
+      summary: Оценить маршала после заезда (UC-005, FR-006)
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRatingRequest'
+      responses:
+        '201':
+          description: Оценка успешно сохранена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingRating'
+        '400':
+          description: Заезд еще не завершен или оценка уже оставлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ================= DEVICES =================
+  /devices:
+    post:
+      tags: [Devices]
+      summary: Зарегистрировать устройство для Push-уведомлений (FR-009)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterDeviceRequest'
+      responses:
+        '204':
+          description: Устройство успешно зарегистрировано
+
+# ================= COMPONENTS =================
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    # --- Auth ---
+    RegisterRequest:
+      type: object
+      required: [name, phone, password]
+      properties:
+        name: { type: string, example: "Иван Иванов" }
+        phone: { type: string, example: "+79001234567" }
+        email: { type: string, format: email, example: "ivan@example.com" }
+        password: { type: string, format: password, minLength: 6 }
+
+    LoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone: { type: string, example: "+79001234567" }
+        password: { type: string, format: password }
+
+    AuthResponse:
+      type: object
+      properties:
+        token: { type: string, description: "JWT токен доступа" }
+        customer: { $ref: '#/components/schemas/Customer' }
+
+    # --- Core Entities ---
+    Customer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        phone: { type: string }
+        email: { type: string, format: email }
+        status: { type: string, enum: [active, blocked] }
+        created_at: { type: string, format: date-time }
+
+    SessionSlot:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        track: { $ref: '#/components/schemas/TrackConfiguration' }
+        capacity: { type: integer, description: "Общее количество мест" }
+        available_seats: { type: integer, description: "Количество свободных мест" }
+        status: { type: string, enum: [open, full, cancelled_by_center, completed] }
+        instructor: { $ref: '#/components/schemas/Instructor' }
+
+    TrackConfiguration:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: "Большая трасса" }
+        difficulty: { type: string, enum: [easy, medium, hard] }
+        max_participants: { type: integer }
+        speed_limited_karts: { type: boolean }
+
+    Instructor:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: "Алексей Маршалов" }
+        rating_label: { type: string, example: "Топ-инструктор" }
+        status: { type: string, enum: [active, inactive] }
+
+    EquipmentItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: "Шлем открытый" }
+        category: { type: string, example: "helmet" }
+        is_available: { type: boolean }
+
+    Booking:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        session_slot: { $ref: '#/components/schemas/SessionSlot' }
+        status: { type: string, enum: [confirmed, cancelled_by_client, cancelled_by_center, completed] }
+        equipment_rentals:
+          type: array
+          items: { $ref: '#/components/schemas/EquipmentRental' }
+        created_at: { type: string, format: date-time }
+        cancelled_at: { type: string, format: date-time, nullable: true }
+        cancellation_source: { type: string, enum: [client, center], nullable: true }
+        cancellation_reason: 
+          $ref: '#/components/schemas/BookingCancellationReason'
+        rating: 
+          $ref: '#/components/schemas/BookingRating'
+
+    EquipmentRental:
+      type: object
+      properties:
+        equipment_item: { $ref: '#/components/schemas/EquipmentItem' }
+        quantity: { type: integer }
+
+    BookingCancellationReason:
+      type: object
+      nullable: true
+      properties:
+        reason_code: { type: string, example: "WEATHER" }
+        reason_text: { type: string, example: "Отменено из-за сильного дождя" }
+
+    BookingRating:
+      type: object
+      nullable: true
+      properties:
+        id: { type: string, format: uuid }
+        score: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string, maxLength: 500 }
+        created_at: { type: string, format: date-time }
+
+    # --- Requests ---
+    CreateBookingRequest:
+      type: object
+      required: [session_slot_id]
+      properties:
+        session_slot_id: { type: string, format: uuid }
+        equipment:
+          type: array
+          description: "Список выбранной экипировки"
+          items:
+            type: object
+            required: [equipment_item_id, quantity]
+            properties:
+              equipment_item_id: { type: string, format: uuid }
+              quantity: { type: integer, minimum: 1 }
+
+    CreateRatingRequest:
+      type: object
+      required: [score]
+      properties:
+        score: { type: integer, minimum: 1, maximum: 5, example: 5 }
+        comment: { type: string, maxLength: 500, example: "Отличный инструктаж!" }
+
+    RegisterDeviceRequest:
+      type: object
+      required: [platform, token]
+      properties:
+        platform: { type: string, enum: [ios, android] }
+        token: { type: string, description: "FCM/APNs device token" }
+
+    # --- Errors ---
+    Error:
+      type: object
+      properties:
+        code: { type: string, example: "SLOT_UNAVAILABLE" }
+        message: { type: string, example: "Слот больше недоступен для бронирования." }
